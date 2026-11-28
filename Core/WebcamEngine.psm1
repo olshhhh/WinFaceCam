@@ -57,12 +57,21 @@ namespace FaceCam
         [PreserveSig] int SetFiltergraph([In] IGraphBuilder pfg);
         [PreserveSig] int GetFiltergraph([Out] out IGraphBuilder ppfg);
         [PreserveSig] int SetOutputFileName([In] ref Guid pType, [In, MarshalAs(UnmanagedType.LPWStr)] string lpstrFile, [Out] out IBaseFilter ppbf, [Out] out IntPtr ppSink);
-        [PreserveSig] int FindInterface([In] IntPtr pCategory, [In] IntPtr pType, [In] IBaseFilter pbf, [In] ref Guid riid, [Out, MarshalAs(UnmanagedType.IUnknown)] out object ppint);
+        [PreserveSig] int FindInterface([In] ref Guid pCategory, [In] ref Guid pType, [In] IBaseFilter pbf, [In] ref Guid riid, [Out, MarshalAs(UnmanagedType.IUnknown)] out object ppint);
         [PreserveSig] int RenderStream([In] ref Guid PinCategory, [In] ref Guid MediaType, [In, MarshalAs(UnmanagedType.IUnknown)] object pSource, [In] IBaseFilter pfCompressor, [In] IBaseFilter pfRenderer);
         [PreserveSig] int ControlStream([In] IntPtr pCategory, [In] IntPtr pType, [In] IBaseFilter pFilter, [In] IntPtr pstart, [In] IntPtr pstop, [In] short wStartCookie, [In] short wStopCookie);
         [PreserveSig] int AllocCapFile([In, MarshalAs(UnmanagedType.LPWStr)] string lpstrFile, [In] long dwlSize);
         [PreserveSig] int CopyCaptureFile([In, MarshalAs(UnmanagedType.LPWStr)] string lpwstrOld, [In, MarshalAs(UnmanagedType.LPWStr)] string lpwstrNew, [In] int fAllowEscAbort, [In] IntPtr pCallback);
         [PreserveSig] int FindPin([In, MarshalAs(UnmanagedType.IUnknown)] object pSource, [In] int pindir, [In] IntPtr pCategory, [In] IntPtr pType, [In, MarshalAs(UnmanagedType.Bool)] bool fUnconnected, [In] int num, [Out] out IntPtr ppPin);
+    }
+
+    [ComVisible(true), ComImport, Guid("C6E13340-30AC-11d0-A18C-00A0C9118956"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IAMStreamConfig
+    {
+        [PreserveSig] int SetFormat([In, MarshalAs(UnmanagedType.LPStruct)] AMMediaType pmt);
+        [PreserveSig] int GetFormat([Out] out AMMediaType pmt);
+        [PreserveSig] int GetNumberOfCapabilities([Out] out int piCount, [Out] out int piSize);
+        [PreserveSig] int GetStreamCaps([In] int iIndex, [Out] out AMMediaType ppmt, [In] IntPtr pSCC);
     }
 
     [ComVisible(true), ComImport, Guid("56a86895-0ad4-11ce-b03a-0020af0ba770"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -130,17 +139,6 @@ namespace FaceCam
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    internal struct VideoInfoHeader
-    {
-        public int SrcLeft, SrcTop, SrcRight, SrcBottom;
-        public int DstLeft, DstTop, DstRight, DstBottom;
-        public int BitRate;
-        public int BitErrorRate;
-        public long AvgTimePerFrame;
-        public BitmapInfoHeader BmiHeader;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
     internal struct BitmapInfoHeader
     {
         public int Size;
@@ -156,6 +154,17 @@ namespace FaceCam
         public int ClrImportant;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct VideoInfoHeader
+    {
+        public int SrcLeft, SrcTop, SrcRight, SrcBottom;
+        public int DstLeft, DstTop, DstRight, DstBottom;
+        public int BitRate;
+        public int BitErrorRate;
+        public long AvgTimePerFrame;
+        public BitmapInfoHeader BmiHeader;
+    }
+
     public sealed class DirectShowCapture : ISampleGrabberCB, IDisposable
     {
         private static readonly Guid CLSID_SystemDeviceEnum    = new Guid("62BE5D10-60EB-11d0-BD3B-00A0C911CE86");
@@ -167,6 +176,7 @@ namespace FaceCam
         private static readonly Guid MEDIATYPE_Video           = new Guid("73646976-0000-0010-8000-00AA00389B71");
         private static readonly Guid MEDIASUBTYPE_RGB24        = new Guid("e436eb7d-524f-11ce-9f53-0020af0ba770");
         private static readonly Guid FORMAT_VideoInfo          = new Guid("05589f80-c356-11ce-bf01-00aa0055595a");
+        private static readonly Guid FORMAT_VideoInfo2         = new Guid("f72a76A0-eb0a-11d0-ace4-0000c0cc16ba");
         private static readonly Guid PIN_CATEGORY_CAPTURE      = new Guid("fb6c4281-0353-11d1-905f-0000c0cc16ba");
 
         private IGraphBuilder _graph;
@@ -285,6 +295,61 @@ namespace FaceCam
             return null;
         }
 
+        private void TrySelectCompactResolution()
+        {
+            try
+            {
+                Guid cat = PIN_CATEGORY_CAPTURE;
+                Guid media = MEDIATYPE_Video;
+                Guid iid = typeof(IAMStreamConfig).GUID;
+                object cfgObj;
+                if (_builder.FindInterface(ref cat, ref media, _sourceFilter, ref iid, out cfgObj) != 0 || cfgObj == null) return;
+
+                IAMStreamConfig cfg = (IAMStreamConfig)cfgObj;
+                int count, size;
+                if (cfg.GetNumberOfCapabilities(out count, out size) != 0) return;
+
+                IntPtr scc = Marshal.AllocCoTaskMem(size);
+                try
+                {
+                    for (int i = 0; i < count; i++)
+                    {
+                        AMMediaType mt;
+                        if (cfg.GetStreamCaps(i, out mt, scc) == 0 && mt != null)
+                        {
+                            try
+                            {
+                                if (mt.formatType == FORMAT_VideoInfo && mt.formatPtr != IntPtr.Zero && mt.formatSize >= Marshal.SizeOf(typeof(VideoInfoHeader)))
+                                {
+                                    VideoInfoHeader vih = (VideoInfoHeader)Marshal.PtrToStructure(mt.formatPtr, typeof(VideoInfoHeader));
+                                    int w = Math.Abs(vih.BmiHeader.Width);
+                                    int h = Math.Abs(vih.BmiHeader.Height);
+                                    if (w == 640 && (h == 480 || h == 360))
+                                    {
+                                        cfg.SetFormat(mt);
+                                        break;
+                                    }
+                                }
+                            }
+                            finally
+                            {
+                                if (mt.formatPtr != IntPtr.Zero) Marshal.FreeCoTaskMem(mt.formatPtr);
+                                if (mt.unkPtr != IntPtr.Zero) Marshal.Release(mt.unkPtr);
+                            }
+                        }
+                    }
+                }
+                finally
+                {
+                    Marshal.FreeCoTaskMem(scc);
+                    Marshal.ReleaseComObject(cfgObj);
+                }
+            }
+            catch
+            {
+            }
+        }
+
         public void Start(int deviceIndex)
         {
             Stop();
@@ -299,6 +364,8 @@ namespace FaceCam
                 throw new InvalidOperationException("No se encontro la camara seleccionada en DirectShow.");
             }
             _graph.AddFilter(_sourceFilter, "VideoCapture");
+
+            TrySelectCompactResolution();
 
             _grabberFilter = (IBaseFilter)Activator.CreateInstance(Type.GetTypeFromCLSID(CLSID_SampleGrabber));
             _grabber = (ISampleGrabber)_grabberFilter;
@@ -327,16 +394,31 @@ namespace FaceCam
 
             AMMediaType connMt = new AMMediaType();
             _grabber.GetConnectedMediaType(connMt);
-            if (connMt.formatPtr != IntPtr.Zero && connMt.formatSize >= Marshal.SizeOf(typeof(VideoInfoHeader)))
+            if (connMt.formatPtr != IntPtr.Zero)
             {
-                VideoInfoHeader vih = (VideoInfoHeader)Marshal.PtrToStructure(connMt.formatPtr, typeof(VideoInfoHeader));
-                _width = Math.Abs(vih.BmiHeader.Width);
-                _height = Math.Abs(vih.BmiHeader.Height);
-                _stride = ((_width * 3) + 3) & ~3;
-                _frameBuffer = new byte[_stride * _height];
+                if (connMt.formatType == FORMAT_VideoInfo && connMt.formatSize >= Marshal.SizeOf(typeof(VideoInfoHeader)))
+                {
+                    VideoInfoHeader vih = (VideoInfoHeader)Marshal.PtrToStructure(connMt.formatPtr, typeof(VideoInfoHeader));
+                    _width = Math.Abs(vih.BmiHeader.Width);
+                    _height = Math.Abs(vih.BmiHeader.Height);
+                }
+                else if (connMt.formatType == FORMAT_VideoInfo2 && connMt.formatSize >= 72 + Marshal.SizeOf(typeof(BitmapInfoHeader)))
+                {
+                    BitmapInfoHeader bmi = (BitmapInfoHeader)Marshal.PtrToStructure(IntPtr.Add(connMt.formatPtr, 72), typeof(BitmapInfoHeader));
+                    _width = Math.Abs(bmi.Width);
+                    _height = Math.Abs(bmi.Height);
+                }
             }
             if (connMt.formatPtr != IntPtr.Zero) Marshal.FreeCoTaskMem(connMt.formatPtr);
             if (connMt.unkPtr != IntPtr.Zero) Marshal.Release(connMt.unkPtr);
+
+            if (_width <= 0 || _height <= 0)
+            {
+                throw new InvalidOperationException("Formato de video no compatible con RGB24.");
+            }
+
+            _stride = ((_width * 3) + 3) & ~3;
+            _frameBuffer = new byte[_stride * _height];
 
             _mediaControl = (IMediaControl)_graph;
             _mediaControl.Run();
@@ -360,22 +442,46 @@ namespace FaceCam
             return 0;
         }
 
-        public bool CopyLatestFrameTopDownBgr24(byte[] destBuffer)
+        public bool CopyLatestFrameTopDownBgr24(byte[] destBuffer, int destWidth, int destHeight)
         {
-            if (!_running || _frameBuffer == null || destBuffer == null) return false;
-            int expected = _width * _height * 3;
-            if (destBuffer.Length < expected) return false;
+            if (!_running || _frameBuffer == null || destBuffer == null || _width <= 0 || _height <= 0) return false;
+            int destRowBytes = destWidth * 3;
+            if (destBuffer.Length < destRowBytes * destHeight) return false;
 
             lock (_frameLock)
             {
-                int rowBytes = _width * 3;
-                for (int y = 0; y < _height; y++)
+                if (_width == destWidth && _height == destHeight)
                 {
-                    int srcRow = (_height - 1 - y) * _stride;
-                    int dstRow = y * rowBytes;
-                    if (srcRow + rowBytes <= _frameBuffer.Length)
+                    for (int y = 0; y < _height; y++)
                     {
-                        Buffer.BlockCopy(_frameBuffer, srcRow, destBuffer, dstRow, rowBytes);
+                        int srcRow = (_height - 1 - y) * _stride;
+                        int dstRow = y * destRowBytes;
+                        if (srcRow + destRowBytes <= _frameBuffer.Length)
+                        {
+                            Buffer.BlockCopy(_frameBuffer, srcRow, destBuffer, dstRow, destRowBytes);
+                        }
+                    }
+                }
+                else
+                {
+                    // Fast nearest-neighbor downsample to keep UI super light even on 1080p cameras
+                    for (int y = 0; y < destHeight; y++)
+                    {
+                        int sy = _height - 1 - ((y * _height) / destHeight);
+                        int srcRow = sy * _stride;
+                        int dstRow = y * destRowBytes;
+                        for (int x = 0; x < destWidth; x++)
+                        {
+                            int sx = (x * _width) / destWidth;
+                            int sIdx = srcRow + sx * 3;
+                            int dIdx = dstRow + x * 3;
+                            if (sIdx + 2 < _frameBuffer.Length)
+                            {
+                                destBuffer[dIdx]     = _frameBuffer[sIdx];
+                                destBuffer[dIdx + 1] = _frameBuffer[sIdx + 1];
+                                destBuffer[dIdx + 2] = _frameBuffer[sIdx + 2];
+                            }
+                        }
                     }
                 }
             }
@@ -408,72 +514,95 @@ namespace FaceCam
         public static void RenderFrameBgr24(byte[] buffer, int width, int height, double timeSec)
         {
             int stride = width * 3;
-            int cx = width / 2 + (int)(Math.Sin(timeSec * 0.9) * (width * 0.03));
-            int cy = height / 2 + (int)(Math.Cos(timeSec * 1.2) * (height * 0.02));
+            int cx = (width >> 1) + (int)(Math.Sin(timeSec * 0.9) * (width * 0.025));
+            int cy = (height >> 1) + (int)(Math.Cos(timeSec * 1.1) * (height * 0.02));
             int faceR = (int)(Math.Min(width, height) * 0.25);
-            double blink = Math.Abs(Math.Sin(timeSec * 0.65)) < 0.08 ? 0.15 : 1.0;
+            int faceRSq = faceR * faceR;
+            bool isBlink = Math.Abs(Math.Sin(timeSec * 0.65)) < 0.08;
+
+            int headMinX = Math.Max(0, cx - faceR - 2);
+            int headMaxX = Math.Min(width - 1, cx + faceR + 2);
+            int headMinY = Math.Max(0, cy - faceR - 2);
+            int headMaxY = Math.Min(height - 1, cy + faceR + 2);
+
+            int eyeY = cy - (int)(faceR * 0.12);
+            int eyeOffX = (int)(faceR * 0.34);
+            int eyeRSq = Math.Max(16, (faceR * faceR) / 100);
+            int eyeH = isBlink ? 2 : Math.Max(4, faceR / 10);
+
+            int shMinY = cy + (int)(faceR * 0.85);
+            int shW = (int)(faceR * 1.6);
 
             for (int y = 0; y < height; y++)
             {
                 int row = y * stride;
-                double ny = (double)y / height;
-                byte bgR = (byte)(24 + ny * 26);
-                byte bgG = (byte)(32 + ny * 38);
-                byte bgB = (byte)(48 + ny * 54);
+                byte bgR = (byte)(20 + (y * 22) / height);
+                byte bgG = (byte)(28 + (y * 32) / height);
+                byte bgB = (byte)(44 + (y * 46) / height);
 
                 for (int x = 0; x < width; x++)
                 {
                     int idx = row + x * 3;
-                    byte b = bgB;
-                    byte g = bgG;
-                    byte r = bgR;
+                    buffer[idx]     = bgB;
+                    buffer[idx + 1] = bgG;
+                    buffer[idx + 2] = bgR;
+                }
 
-                    int dx = x - cx;
+                if (y >= shMinY)
+                {
+                    int minSX = Math.Max(0, cx - shW);
+                    int maxSX = Math.Min(width - 1, cx + shW);
+                    for (int x = minSX; x <= maxSX; x++)
+                    {
+                        int dx = x - cx;
+                        if ((dx * dx) < (shW * shW))
+                        {
+                            int idx = row + x * 3;
+                            buffer[idx]     = 235;
+                            buffer[idx + 1] = 99;
+                            buffer[idx + 2] = 37;
+                        }
+                    }
+                }
+
+                if (y >= headMinY && y <= headMaxY)
+                {
                     int dy = y - cy;
-                    double distSq = (dx * dx) + (dy * dy * 0.85);
-
-                    // Shoulders
-                    int sdy = y - (cy + faceR + (int)(faceR * 0.45));
-                    if (sdy > -faceR * 0.35 && ((dx * dx) / (double)(faceR * faceR * 2.8) + (sdy * sdy) / (double)(faceR * faceR * 1.4)) < 1.0)
+                    int dySq = (dy * dy * 85) / 100;
+                    for (int x = headMinX; x <= headMaxX; x++)
                     {
-                        r = 37; g = 99; b = 235;
-                    }
-
-                    // Head
-                    if (distSq <= faceR * faceR)
-                    {
-                        double shade = 1.0 - Math.Sqrt(distSq) / (faceR * 2.4);
-                        r = (byte)Math.Min(255, (int)(242 * shade));
-                        g = (byte)Math.Min(255, (int)(196 * shade));
-                        b = (byte)Math.Min(255, (int)(164 * shade));
-
-                        // Eyes
-                        int eyeY = cy - (int)(faceR * 0.14);
-                        int eyeOffX = (int)(faceR * 0.34);
-                        int eyeR = Math.Max(4, (int)(faceR * 0.10));
-                        int lx = x - (cx - eyeOffX);
-                        int rx = x - (cx + eyeOffX);
-                        int ey = (int)((y - eyeY) / blink);
-                        if ((lx * lx + ey * ey) <= eyeR * eyeR || (rx * rx + ey * ey) <= eyeR * eyeR)
+                        int dx = x - cx;
+                        if ((dx * dx + dySq) <= faceRSq)
                         {
-                            r = 25; g = 30; b = 42;
-                        }
+                            int idx = row + x * 3;
+                            byte r = 240, g = 194, b = 160;
 
-                        // Smile
-                        int my = y - (cy + (int)(faceR * 0.28));
-                        if (my > 0 && my < (int)(faceR * 0.24) && Math.Abs(dx) < (int)(faceR * 0.36))
-                        {
-                            double arc = (dx * dx) / (double)(faceR * 0.65);
-                            if (Math.Abs(my - (faceR * 0.18 - arc)) < Math.Max(2.5, faceR * 0.04))
+                            if (Math.Abs(y - eyeY) <= eyeH)
                             {
-                                r = 168; g = 68; b = 68;
+                                int lx = x - (cx - eyeOffX);
+                                int rx = x - (cx + eyeOffX);
+                                int edy = isBlink ? 0 : (y - eyeY);
+                                if ((lx * lx + edy * edy) <= eyeRSq || (rx * rx + edy * edy) <= eyeRSq)
+                                {
+                                    r = 25; g = 30; b = 42;
+                                }
                             }
+
+                            int my = y - (cy + (int)(faceR * 0.28));
+                            if (my > 0 && my < (faceR / 4) && Math.Abs(dx) < (faceR / 3))
+                            {
+                                int arc = (dx * dx) / Math.Max(1, (faceR * 65) / 100);
+                                if (Math.Abs(my - ((faceR * 18) / 100 - arc)) <= 2)
+                                {
+                                    r = 168; g = 68; b = 68;
+                                }
+                            }
+
+                            buffer[idx]     = b;
+                            buffer[idx + 1] = g;
+                            buffer[idx + 2] = r;
                         }
                     }
-
-                    buffer[idx]     = b;
-                    buffer[idx + 1] = g;
-                    buffer[idx + 2] = r;
                 }
             }
         }
@@ -500,7 +629,7 @@ function New-FaceCamCaptureSession {
     return [FaceCam.DirectShowCapture]::new()
 }
 
-function Render-FaceCamSimulatorFrame {
+function Update-FaceCamSimulatorFrame {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)]
@@ -519,5 +648,5 @@ function Render-FaceCamSimulatorFrame {
 Export-ModuleMember -Function @(
     'Get-FaceCamVideoDevices',
     'New-FaceCamCaptureSession',
-    'Render-FaceCamSimulatorFrame'
+    'Update-FaceCamSimulatorFrame'
 )

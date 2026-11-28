@@ -107,5 +107,9 @@ test('Windows PowerShell and WPF XAML files obey StrictMode and zero-closure rul
   for (const name of findNames) {
     assert.equal(allXamlNames.has(name), true, `FindName('${name}') not found in XAML`);
   }
+
+  const webcamPsm1 = fs.readFileSync(path.join(root, 'Core/WebcamEngine.psm1'), 'utf8');
+  assert.equal(webcamPsm1.includes('function Render-'), false, 'Use approved verb Update- instead of Render-');
+  assert.equal(guiPsm1.includes('function Draw-'), false, 'Use approved verb Update- instead of Draw-');
 });
 

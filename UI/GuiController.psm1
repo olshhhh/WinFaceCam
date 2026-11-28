@@ -77,9 +77,10 @@ function Update-OverlayGeometry {
     $pinBtn.Background = if ($script:UiState.IsTopmost) { $script:UiState.Brushes.AccentBlue } else { $script:UiState.Brushes.OverlayMuted }
     $mirBtn = $script:UiState.OverlayControls.BtnOverlayMirror
     $mirBtn.Background = if ($script:UiState.Mirror) { $script:UiState.Brushes.AccentBlue } else { $script:UiState.Brushes.OverlayMuted }
+    $script:UiState.AccessoryDirty = $true
 }
 
-function Move-OverlayToCorner {
+function Move-FaceCamOverlayToCorner {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Corner)
 
@@ -119,7 +120,7 @@ function Move-OverlayToCorner {
     Write-FaceCamLog -SyncState $script:UiState.SyncState -Message "Ventana flotante movida a: $Corner ($([int]$ov.Left), $([int]$ov.Top))."
 }
 
-function Draw-AccessoryOnCanvas {
+function Update-FaceCamAccessoryCanvas {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][System.Windows.Controls.Canvas]$Canvas,
@@ -270,29 +271,32 @@ function Start-FaceCamStream {
             $cap = New-FaceCamCaptureSession
             $cap.Start($dev.Index)
             $script:UiState.CaptureSession = $cap
-            $script:UiState.FrameWidth = [Math]::Max(320, $cap.Width)
-            $script:UiState.FrameHeight = [Math]::Max(240, $cap.Height)
+            # Normalizar resolucion de vista previa a maximo 480x360 para UI ultra fluida
+            $script:UiState.FrameWidth = [Math]::Min(480, [Math]::Max(320, $cap.Width))
+            $script:UiState.FrameHeight = [Math]::Min(360, [Math]::Max(240, $cap.Height))
             $script:UiState.UseSimulator = $false
-            Write-FaceCamLog -SyncState $script:UiState.SyncState -Message "Camara iniciada: $($dev.Name) ($($script:UiState.FrameWidth)x$($script:UiState.FrameHeight))."
+            $script:UiState.LastFrameCounter = -1
+            Write-FaceCamLog -SyncState $script:UiState.SyncState -Message "Camara iniciada: $($dev.Name) ($($cap.Width)x$($cap.Height) -> $($script:UiState.FrameWidth)x$($script:UiState.FrameHeight))."
         }
         catch {
             Write-FaceCamLog -SyncState $script:UiState.SyncState -Message "No se pudo abrir la camara fisica ($($_.Exception.Message)). Activando simulador."
             $script:UiState.UseSimulator = $true
             $script:UiState.Controls.ChkSimulator.IsChecked = $true
-            $script:UiState.FrameWidth = 640
-            $script:UiState.FrameHeight = 480
+            $script:UiState.FrameWidth = 480
+            $script:UiState.FrameHeight = 360
         }
     }
     else {
         $script:UiState.UseSimulator = $true
-        $script:UiState.FrameWidth = 640
-        $script:UiState.FrameHeight = 480
-        Write-FaceCamLog -SyncState $script:UiState.SyncState -Message 'Camara virtual de prueba iniciada (640x480).'
+        $script:UiState.FrameWidth = 480
+        $script:UiState.FrameHeight = 360
+        Write-FaceCamLog -SyncState $script:UiState.SyncState -Message 'Camara virtual de prueba iniciada (480x360).'
     }
 
     $w = $script:UiState.FrameWidth
     $h = $script:UiState.FrameHeight
     $script:UiState.FrameBuffer = [byte[]]::new($w * $h * 3)
+    $script:UiState.DirtyRect = [System.Windows.Int32Rect]::new(0, 0, $w, $h)
     $wb = [System.Windows.Media.Imaging.WriteableBitmap]::new(
         $w, $h, 96, 96, [System.Windows.Media.PixelFormats]::Bgr24, $null
     )
@@ -303,6 +307,7 @@ function Start-FaceCamStream {
     }
 
     $script:UiState.IsCameraActive = $true
+    $script:UiState.AccessoryDirty = $true
     $script:UiState.StreamStartUtc = [DateTime]::UtcNow
     $script:UiState.FrameTicks = 0
     $script:UiState.FpsWatch.Restart()
@@ -366,6 +371,7 @@ function Open-FaceCamOverlayWindow {
             FrameBorder        = $ovWin.FindName('FrameBorder')
             ImgOverlay         = $ovWin.FindName('ImgOverlay')
             CanvasOverlayAcc   = $ovWin.FindName('CanvasOverlayAccessory')
+            HoverControls      = $ovWin.FindName('HoverControls')
             BtnOverlayMirror   = $ovWin.FindName('BtnOverlayMirror')
             BtnOverlaySnap     = $ovWin.FindName('BtnOverlaySnap')
             BtnOverlayPin      = $ovWin.FindName('BtnOverlayPin')
@@ -391,10 +397,21 @@ function Open-FaceCamOverlayWindow {
             try { $s.DragMove() } catch {}
         })
 
+        $ovWin.Add_MouseEnter({
+            param($s, $e)
+            $script:UiState.OverlayControls.HoverControls.Visibility = [System.Windows.Visibility]::Visible
+        })
+
+        $ovWin.Add_MouseLeave({
+            param($s, $e)
+            $script:UiState.OverlayControls.HoverControls.Visibility = [System.Windows.Visibility]::Collapsed
+        })
+
         $ovControls.BtnOverlayMirror.Add_Click({
             param($s, $e)
             $script:UiState.Mirror = -not $script:UiState.Mirror
             $script:UiState.Controls.ChkMirror.IsChecked = $script:UiState.Mirror
+            $script:UiState.ForceFilterRefresh = $true
             Update-OverlayGeometry
         })
 
@@ -442,6 +459,7 @@ function Open-FaceCamOverlayWindow {
 
     Update-OverlayGeometry
     $script:UiState.OverlayWindow.Show()
+    $script:UiState.AccessoryDirty = $true
     $script:UiState.Controls.BtnToggleFloating.Content = 'Ocultar Ventana Flotante'
     Write-FaceCamLog -SyncState $script:UiState.SyncState -Message 'Ventana flotante abierta. Arrastrala a cualquier lugar de tu pantalla.'
 }
@@ -528,48 +546,55 @@ function Start-FaceCamGui {
     }
 
     $script:UiState = @{
-        BasePath          = $BasePath
-        SyncState         = $sync
-        MainWindow        = $mainWindow
-        OverlayWindow     = $null
-        OverlayControls   = $null
-        Controls          = $controls
-        Catalog           = $catalog
-        Devices           = $devices
-        Brushes           = $brushes
-        ShapeButtons      = @{}
-        FilterButtons     = @{}
-        AccessoryButtons  = @{}
-        CaptureSession    = $null
-        IsCameraActive    = $false
-        UseSimulator      = ($devices.Count -eq 0)
-        FrameWidth        = 640
-        FrameHeight       = 480
-        FrameBuffer       = $null
-        WriteableBitmap   = $null
-        SelectedFilter    = 'Normal'
-        SelectedAccessory = 'Glasses'
-        AccessoryOffset   = 0.0
-        SelectedShape     = 'Rounded'
-        FloatingSize      = 280
-        OpacityPercent    = 100
-        Mirror            = $true
-        IsTopmost         = $true
-        StreamStartUtc    = [DateTime]::UtcNow
-        FpsWatch          = [System.Diagnostics.Stopwatch]::StartNew()
-        FrameTicks        = 0
-        CurrentFps        = 0
+        BasePath           = $BasePath
+        SyncState          = $sync
+        MainWindow         = $mainWindow
+        OverlayWindow      = $null
+        OverlayControls    = $null
+        Controls           = $controls
+        Catalog            = $catalog
+        Devices            = $devices
+        Brushes            = $brushes
+        ShapeButtons       = @{}
+        FilterButtons      = @{}
+        AccessoryButtons   = @{}
+        CaptureSession     = $null
+        IsCameraActive     = $false
+        UseSimulator       = ($devices.Count -eq 0)
+        FrameWidth         = 480
+        FrameHeight        = 360
+        FrameBuffer        = $null
+        DirtyRect          = [System.Windows.Int32Rect]::new(0, 0, 480, 360)
+        WriteableBitmap    = $null
+        LastFrameCounter   = -1
+        ForceFilterRefresh = $false
+        AccessoryDirty     = $true
+        LastPreviewW       = 0.0
+        LastPreviewH       = 0.0
+        LastOverlayW       = 0.0
+        LastOverlayH       = 0.0
+        SelectedFilter     = 'Normal'
+        SelectedAccessory  = 'Glasses'
+        AccessoryOffset    = 0.0
+        SelectedShape      = 'Rounded'
+        FloatingSize       = 280
+        OpacityPercent     = 100
+        Mirror             = $true
+        IsTopmost          = $true
+        StreamStartUtc     = [DateTime]::UtcNow
+        FpsWatch           = [System.Diagnostics.Stopwatch]::StartNew()
+        FrameTicks         = 0
+        CurrentFps         = 0
     }
 
-    # Construir botones de Forma usando .Tag (sin GetNewClosure)
     foreach ($sh in $catalog.shapes) {
         $btn = [System.Windows.Controls.Button]::new()
         $btn.Content = [string]$sh.label
         $btn.Tag = [string]$sh.id
-        $btn.Height = 32
+        $btn.Height = 30
         $btn.Margin = [System.Windows.Thickness]::new(3)
         $btn.BorderThickness = [System.Windows.Thickness]::new(1)
-        $btn.FontSize = 12
+        $btn.FontSize = 11.5
         $btn.FontWeight = [System.Windows.FontWeights]::Medium
         $btn.Cursor = [System.Windows.Input.Cursors]::Hand
         $btn.Add_Click({
@@ -583,21 +608,21 @@ function Start-FaceCamGui {
     }
     Update-ButtonGroupHighlight -ButtonMap $script:UiState.ShapeButtons -ActiveId $script:UiState.SelectedShape -ActiveBg $brushes.AccentBlue
 
-    # Construir botones de Filtros usando .Tag (sin GetNewClosure)
     foreach ($flt in $catalog.filters) {
         $btn = [System.Windows.Controls.Button]::new()
         $btn.Content = [string]$flt.label
         $btn.Tag = [string]$flt.id
         $btn.ToolTip = [string]$flt.description
-        $btn.Height = 32
+        $btn.Height = 30
         $btn.Margin = [System.Windows.Thickness]::new(3)
         $btn.BorderThickness = [System.Windows.Thickness]::new(1)
-        $btn.FontSize = 12
+        $btn.FontSize = 11.5
         $btn.FontWeight = [System.Windows.FontWeights]::Medium
         $btn.Cursor = [System.Windows.Input.Cursors]::Hand
         $btn.Add_Click({
             param($s, $e)
             $script:UiState.SelectedFilter = [string]$s.Tag
+            $script:UiState.ForceFilterRefresh = $true
             Update-ButtonGroupHighlight -ButtonMap $script:UiState.FilterButtons -ActiveId $script:UiState.SelectedFilter -ActiveBg $script:UiState.Brushes.AccentBlue
             Write-FaceCamLog -SyncState $script:UiState.SyncState -Message "Filtro aplicado: $($s.Content)"
         })
@@ -606,20 +631,20 @@ function Start-FaceCamGui {
     }
     Update-ButtonGroupHighlight -ButtonMap $script:UiState.FilterButtons -ActiveId $script:UiState.SelectedFilter -ActiveBg $brushes.AccentBlue
 
-    # Construir botones de Accesorios usando .Tag (sin GetNewClosure)
     foreach ($acc in $catalog.accessories) {
         $btn = [System.Windows.Controls.Button]::new()
         $btn.Content = [string]$acc.label
         $btn.Tag = [string]$acc.id
-        $btn.Height = 32
+        $btn.Height = 30
         $btn.Margin = [System.Windows.Thickness]::new(3)
         $btn.BorderThickness = [System.Windows.Thickness]::new(1)
-        $btn.FontSize = 12
+        $btn.FontSize = 11.5
         $btn.FontWeight = [System.Windows.FontWeights]::Medium
         $btn.Cursor = [System.Windows.Input.Cursors]::Hand
         $btn.Add_Click({
             param($s, $e)
             $script:UiState.SelectedAccessory = [string]$s.Tag
+            $script:UiState.AccessoryDirty = $true
             Update-ButtonGroupHighlight -ButtonMap $script:UiState.AccessoryButtons -ActiveId $script:UiState.SelectedAccessory -ActiveBg $script:UiState.Brushes.DarkSlate
             Write-FaceCamLog -SyncState $script:UiState.SyncState -Message "Accesorio seleccionado: $($s.Content)"
         })
@@ -637,13 +662,23 @@ function Start-FaceCamGui {
     foreach ($snapBtn in @($controls.BtnSnapTopLeft, $controls.BtnSnapTopRight, $controls.BtnSnapCenter, $controls.BtnSnapBottomLeft, $controls.BtnSnapBottomRight)) {
         $snapBtn.Add_Click({
             param($s, $e)
-            Move-OverlayToCorner -Corner ([string]$s.Tag)
+            Move-FaceCamOverlayToCorner -Corner ([string]$s.Tag)
         })
     }
 
     $controls.BtnToggleCamera.Add_Click({
         param($s, $e)
         if ($script:UiState.IsCameraActive) { Stop-FaceCamStream } else { Start-FaceCamStream }
+    })
+
+    $controls.ChkSimulator.Add_Checked({
+        param($s, $e)
+        if ($script:UiState.IsCameraActive -and -not $script:UiState.UseSimulator) { Start-FaceCamStream }
+    })
+
+    $controls.ChkSimulator.Add_Unchecked({
+        param($s, $e)
+        if ($script:UiState.IsCameraActive -and $script:UiState.UseSimulator) { Start-FaceCamStream }
     })
 
     $controls.BtnToggleFloating.Add_Click({
@@ -683,6 +718,7 @@ function Start-FaceCamGui {
     $controls.SldAccessoryOffset.Add_ValueChanged({
         param($s, $e)
         $script:UiState.AccessoryOffset = [double]$s.Value
+        $script:UiState.AccessoryDirty = $true
         $script:UiState.Controls.TxtOffsetLabel.Text = "Altura del accesorio: $([int]$s.Value) px"
     })
 
@@ -700,13 +736,13 @@ function Start-FaceCamGui {
         Update-OverlayGeometry
     })
 
-    $controls.ChkMirror.Add_Checked({ param($s, $e) $script:UiState.Mirror = $true; Update-OverlayGeometry })
-    $controls.ChkMirror.Add_Unchecked({ param($s, $e) $script:UiState.Mirror = $false; Update-OverlayGeometry })
+    $controls.ChkMirror.Add_Checked({ param($s, $e) $script:UiState.Mirror = $true; $script:UiState.ForceFilterRefresh = $true; Update-OverlayGeometry })
+    $controls.ChkMirror.Add_Unchecked({ param($s, $e) $script:UiState.Mirror = $false; $script:UiState.ForceFilterRefresh = $true; Update-OverlayGeometry })
     $controls.ChkTopmost.Add_Checked({ param($s, $e) $script:UiState.IsTopmost = $true; Update-OverlayGeometry })
     $controls.ChkTopmost.Add_Unchecked({ param($s, $e) $script:UiState.IsTopmost = $false; Update-OverlayGeometry })
 
-    $timer = [System.Windows.Threading.DispatcherTimer]::new()
-    $timer.Interval = [TimeSpan]::FromMilliseconds(33)
+    $timer = [System.Windows.Threading.DispatcherTimer]::new([System.Windows.Threading.DispatcherPriority]::Background)
+    $timer.Interval = [TimeSpan]::FromMilliseconds(40)
     $timer.Tag = $sync
 
     $timer.Add_Tick({
@@ -717,7 +753,7 @@ function Start-FaceCamGui {
         $logLine = ''
         while ($st.SyncState.LogQueue.TryDequeue([ref]$logLine)) {
             [void]$st.Controls.LstLogs.Items.Add($logLine)
-            if ($st.Controls.LstLogs.Items.Count -gt 120) {
+            if ($st.Controls.LstLogs.Items.Count -gt 100) {
                 $st.Controls.LstLogs.Items.RemoveAt(0)
             }
             $st.Controls.LstLogs.ScrollIntoView($st.Controls.LstLogs.Items[$st.Controls.LstLogs.Items.Count - 1])
@@ -727,37 +763,59 @@ function Start-FaceCamGui {
             $w = $st.FrameWidth
             $h = $st.FrameHeight
             $tSec = ([DateTime]::UtcNow - $st.StreamStartUtc).TotalSeconds
+            $hasNewFrame = $false
 
             if ($st.UseSimulator -or $null -eq $st.CaptureSession) {
-                Render-FaceCamSimulatorFrame -Buffer $st.FrameBuffer -Width $w -Height $h -TimeSeconds $tSec
+                Update-FaceCamSimulatorFrame -Buffer $st.FrameBuffer -Width $w -Height $h -TimeSeconds $tSec
+                $hasNewFrame = $true
             }
             else {
-                [void]$st.CaptureSession.CopyLatestFrameTopDownBgr24($st.FrameBuffer)
-            }
-
-            Invoke-FaceCamPixelFilter -Buffer $st.FrameBuffer -Width $w -Height $h `
-                -FilterId $st.SelectedFilter -Mirror $st.Mirror -TimeSeconds $tSec
-
-            $rect = [System.Windows.Int32Rect]::new(0, 0, $w, $h)
-            $st.WriteableBitmap.WritePixels($rect, $st.FrameBuffer, $w * 3, 0)
-
-            $pw = $st.Controls.ImgPreview.ActualWidth
-            $ph = $st.Controls.ImgPreview.ActualHeight
-            if ($pw -gt 10 -and $ph -gt 10) {
-                Draw-AccessoryOnCanvas -Canvas $st.Controls.CanvasAccessory -AccessoryId $st.SelectedAccessory `
-                    -Width $pw -Height $ph -OffsetY $st.AccessoryOffset
-            }
-
-            if ($null -ne $st.OverlayWindow -and $st.OverlayWindow.IsVisible) {
-                $ow = $st.OverlayControls.ImgOverlay.ActualWidth
-                $oh = $st.OverlayControls.ImgOverlay.ActualHeight
-                if ($ow -gt 10 -and $oh -gt 10) {
-                    Draw-AccessoryOnCanvas -Canvas $st.OverlayControls.CanvasOverlayAcc -AccessoryId $st.SelectedAccessory `
-                        -Width $ow -Height $oh -OffsetY $st.AccessoryOffset
+                $curCount = $st.CaptureSession.FrameCounter
+                if ($curCount -ne $st.LastFrameCounter -or $st.ForceFilterRefresh) {
+                    $st.LastFrameCounter = $curCount
+                    $st.ForceFilterRefresh = $false
+                    if ($st.CaptureSession.CopyLatestFrameTopDownBgr24($st.FrameBuffer, $w, $h)) {
+                        $hasNewFrame = $true
+                    }
                 }
             }
 
-            $st.FrameTicks++
+            if ($hasNewFrame) {
+                Invoke-FaceCamPixelFilter -Buffer $st.FrameBuffer -Width $w -Height $h `
+                    -FilterId $st.SelectedFilter -Mirror $st.Mirror -TimeSeconds $tSec
+
+                $st.WriteableBitmap.WritePixels($st.DirtyRect, $st.FrameBuffer, $w * 3, 0)
+                $st.FrameTicks++
+            }
+
+            # Solo redibujar los accesorios WPF cuando cambie el accesorio, offset o tamano de ventana
+            $pw = $st.Controls.ImgPreview.ActualWidth
+            $ph = $st.Controls.ImgPreview.ActualHeight
+            $previewNeedsRedraw = $st.AccessoryDirty -or [Math]::Abs($pw - $st.LastPreviewW) -gt 2.0 -or [Math]::Abs($ph - $st.LastPreviewH) -gt 2.0
+
+            $ovVisible = ($null -ne $st.OverlayWindow -and $st.OverlayWindow.IsVisible)
+            $ow = if ($ovVisible) { $st.OverlayControls.ImgOverlay.ActualWidth } else { 0.0 }
+            $oh = if ($ovVisible) { $st.OverlayControls.ImgOverlay.ActualHeight } else { 0.0 }
+            $overlayNeedsRedraw = $ovVisible -and ($st.AccessoryDirty -or [Math]::Abs($ow - $st.LastOverlayW) -gt 2.0 -or [Math]::Abs($oh - $st.LastOverlayH) -gt 2.0)
+
+            if ($previewNeedsRedraw -and $pw -gt 10 -and $ph -gt 10) {
+                $st.LastPreviewW = $pw
+                $st.LastPreviewH = $ph
+                Update-FaceCamAccessoryCanvas -Canvas $st.Controls.CanvasAccessory -AccessoryId $st.SelectedAccessory `
+                    -Width $pw -Height $ph -OffsetY $st.AccessoryOffset
+            }
+
+            if ($overlayNeedsRedraw -and $ow -gt 10 -and $oh -gt 10) {
+                $st.LastOverlayW = $ow
+                $st.LastOverlayH = $oh
+                Update-FaceCamAccessoryCanvas -Canvas $st.OverlayControls.CanvasOverlayAcc -AccessoryId $st.SelectedAccessory `
+                    -Width $ow -Height $oh -OffsetY $st.AccessoryOffset
+            }
+
+            if (($pw -gt 10 -and $ph -gt 10) -and (-not $ovVisible -or ($ow -gt 10 -and $oh -gt 10))) {
+                $st.AccessoryDirty = $false
+            }
+
             if ($st.FpsWatch.ElapsedMilliseconds -ge 1000) {
                 $st.CurrentFps = $st.FrameTicks
                 $st.FrameTicks = 0
@@ -783,7 +841,7 @@ function Start-FaceCamGui {
 
     $mainWindow.Add_ContentRendered({
         param($s, $e)
-        Write-FaceCamLog -SyncState $script:UiState.SyncState -Message 'FaceCam Studio listo. Iniciando vista previa y ventana flotante...'
+        Write-FaceCamLog -SyncState $script:UiState.SyncState -Message 'FaceCam Studio listo. Iniciando vista previa...'
         Start-FaceCamStream
     })
 
