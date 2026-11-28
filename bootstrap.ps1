@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$RepoOwner = 'FaceCamProject',
+    [string]$RepoOwner = 'olshhhh',
     [string]$RepoName  = 'WinFaceCam',
     [string]$Branch    = 'main',
     [string]$BaseUrl   = '',
@@ -85,7 +85,12 @@ try {
             if (-not (Test-Path -LiteralPath $parentDir)) {
                 [void](New-Item -ItemType Directory -Path $parentDir -Force)
             }
-            $rawBytes = $wc.DownloadData($remoteUrl)
+            try {
+                $rawBytes = $wc.DownloadData($remoteUrl)
+            }
+            catch {
+                throw "No se pudo descargar '$relPath' desde $remoteUrl ($($_.Exception.Message)). Verifica que todos los archivos y carpetas esten subidos en la rama '$Branch'."
+            }
             $text = [System.Text.Encoding]::UTF8.GetString($rawBytes)
             $ext = [System.IO.Path]::GetExtension($relPath).ToLowerInvariant()
             if ($ext -eq '.ps1' -or $ext -eq '.psm1') {

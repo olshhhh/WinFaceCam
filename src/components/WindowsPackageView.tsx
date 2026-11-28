@@ -7,7 +7,7 @@ export const WindowsPackageView: React.FC = () => {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   const activeFile = WINDOWS_SOURCE_FILES.find((f) => f.path === selectedPath) ?? WINDOWS_SOURCE_FILES[0];
-  const oneLineCmd = 'irm https://raw.githubusercontent.com/<OWNER>/WinFaceCam/main/bootstrap.ps1 | iex';
+  const oneLineCmd = 'irm https://raw.githubusercontent.com/olshhhh/WinFaceCam/main/bootstrap.ps1 | iex';
 
   const handleCopy = async (key: string, text: string) => {
     try {

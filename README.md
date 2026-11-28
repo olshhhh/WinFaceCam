@@ -9,13 +9,13 @@ Aplicacion ligera de escritorio para **Windows 10 (Build 19041+)** y **Windows 1
 Abre **PowerShell** (no requiere permisos de Administrador) y ejecuta:
 
 ```powershell
-irm https://raw.githubusercontent.com/<OWNER>/WinFaceCam/main/bootstrap.ps1 | iex
+irm https://raw.githubusercontent.com/olshhhh/WinFaceCam/main/bootstrap.ps1 | iex
 ```
 
 Para modo consola (diagnostico / sin interfaz grafica):
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/<OWNER>/WinFaceCam/main/bootstrap.ps1))) -Cli
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/olshhhh/WinFaceCam/main/bootstrap.ps1))) -Cli
 ```
 
 ---
