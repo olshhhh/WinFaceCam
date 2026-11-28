@@ -1,0 +1,6 @@
+{
+  "name": "FaceCam Studio",
+  "description": "Muestra tu cara en tiempo real con filtros divertidos y una ventana flotante comoda para moverla por tu computador Windows.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": []
+}

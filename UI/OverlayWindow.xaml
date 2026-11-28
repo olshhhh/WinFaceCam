@@ -1,0 +1,50 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="FaceCam Flotante"
+        Width="280"
+        Height="280"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="NoResize">
+
+    <Grid x:Name="RootGrid">
+        <Border x:Name="FrameBorder" Background="#0F172A" BorderBrush="#FFFFFF" BorderThickness="2" CornerRadius="24" ClipToBounds="True">
+            <Grid>
+                <Image x:Name="ImgOverlay" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality"/>
+                <Canvas x:Name="CanvasOverlayAccessory" IsHitTestVisible="False"/>
+
+                <!-- Indicador superior discreto -->
+                <Border VerticalAlignment="Top" HorizontalAlignment="Center" Margin="0,8,0,0" Background="#B30F172A" CornerRadius="6" Padding="8,3" IsHitTestVisible="False">
+                    <TextBlock Text="Arrastrar" Foreground="#FFFFFF" FontSize="10" FontWeight="SemiBold"/>
+                </Border>
+
+                <!-- Barra inferior comoda con controles rapidos -->
+                <Border x:Name="HoverControls" VerticalAlignment="Bottom" Background="#CC0F172A" Padding="8,5">
+                    <Grid>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left">
+                            <Button x:Name="BtnOverlayMirror" Content="Espejo" Height="22" Padding="7,0" Margin="0,0,4,0"
+                                    Background="#334155" Foreground="#FFFFFF" BorderThickness="0" FontSize="10" Cursor="Hand"/>
+                            <Button x:Name="BtnOverlaySnap" Content="Foto" Height="22" Padding="7,0" Margin="0,0,4,0"
+                                    Background="#2563EB" Foreground="#FFFFFF" BorderThickness="0" FontSize="10" Cursor="Hand"/>
+                            <Button x:Name="BtnOverlayPin" Content="Fijar" Height="22" Padding="7,0"
+                                    Background="#334155" Foreground="#FFFFFF" BorderThickness="0" FontSize="10" Cursor="Hand"/>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                            <Button x:Name="BtnOverlaySizeDown" Content="-" Width="22" Height="22" Margin="0,0,4,0"
+                                    Background="#334155" Foreground="#FFFFFF" BorderThickness="0" FontWeight="Bold" Cursor="Hand"/>
+                            <Button x:Name="BtnOverlaySizeUp" Content="+" Width="22" Height="22" Margin="0,0,4,0"
+                                    Background="#334155" Foreground="#FFFFFF" BorderThickness="0" FontWeight="Bold" Cursor="Hand"/>
+                            <Button x:Name="BtnOverlayRestore" Content="Panel" Height="22" Padding="7,0" Margin="0,0,4,0"
+                                    Background="#1E293B" Foreground="#FFFFFF" BorderThickness="0" FontSize="10" Cursor="Hand"/>
+                            <Button x:Name="BtnOverlayClose" Content="X" Width="22" Height="22"
+                                    Background="#475569" Foreground="#FFFFFF" BorderThickness="0" FontSize="10" Cursor="Hand"/>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

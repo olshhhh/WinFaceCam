@@ -1,0 +1,34 @@
+{
+  "app": {
+    "name": "FaceCam",
+    "version": "1.0.0",
+    "defaultShape": "Rounded",
+    "defaultSize": 280,
+    "defaultOpacity": 100
+  },
+  "shapes": [
+    { "id": "Circle", "label": "Circulo" },
+    { "id": "Rounded", "label": "Redondeado" },
+    { "id": "Square", "label": "Cuadrado" },
+    { "id": "Wide", "label": "Panoramico 16:9" }
+  ],
+  "filters": [
+    { "id": "Normal", "label": "Normal", "description": "Imagen natural sin alteracion" },
+    { "id": "Comic", "label": "Comic Pop", "description": "Posterizado de alto contraste" },
+    { "id": "Thermal", "label": "Vision Termica", "description": "Mapa de calor infrarrojo" },
+    { "id": "Pixel", "label": "Pixel Art", "description": "Bloques retro de 8 bits" },
+    { "id": "VHS", "label": "VHS Retro", "description": "Lineas de barrido y aberracion" },
+    { "id": "Neon", "label": "Bordes Neon", "description": "Deteccion de contornos brillante" },
+    { "id": "Noir", "label": "Cine Noir", "description": "Blanco y negro dramatico" },
+    { "id": "Warm", "label": "Tono Calido", "description": "Luz dorada suave" }
+  ],
+  "accessories": [
+    { "id": "None", "label": "Sin accesorio" },
+    { "id": "Glasses", "label": "Gafas Cool" },
+    { "id": "Crown", "label": "Corona Real" },
+    { "id": "Mustache", "label": "Bigote Retro" },
+    { "id": "CatEars", "label": "Orejas de Gato" },
+    { "id": "Halo", "label": "Aureola" },
+    { "id": "Frame", "label": "Marco Streamer" }
+  ]
+}
